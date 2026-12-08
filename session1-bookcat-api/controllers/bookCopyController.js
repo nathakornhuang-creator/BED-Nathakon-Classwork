@@ -1,9 +1,16 @@
 const Joi = require('joi');
+const bookModel = require('../models/bookModel');
 const bookCopyModel = require('../models/bookCopyModel');
 
 const copySchema = Joi.object({
   isbn: Joi.string().length(10).required(),
   copyNo: Joi.number().integer().min(1).required()
+});
+
+const addCopySchema = Joi.object({
+  isbn: Joi.string().length(10).required(),
+  copyNo: Joi.number().integer().min(1).max(255).required(),
+  rentalRate: Joi.number().min(2.5).required()
 });
 
 async function getCopy(req, res) {
@@ -79,10 +86,41 @@ async function returnCopy(req, res) {
   }
 }
 
+async function createCopy(req, res) {
+  // Fix-it:
+  // Predict: they get 500, not 404.
+  // Explain: with no book check, getCopy finds no copy for 0000000099 and returns null,
+  // so the route goes on to addCopy. The INSERT into BookCopy fails because ISBN is a
+  // foreign key to Book and book 0000000099 does not exist, so the catch sends 500.
+  // Fix: the two missing lines are
+  //   const book = await bookModel.getBookByIsbn(value.isbn);
+  //   if (book === null) return res.status(404).json({ error: 'Not found' });
+  // They go at the top of the try block, before the getCopy check.
+  const body = req.body || {};
+  const { error, value } = addCopySchema.validate({
+    isbn: req.params.isbn,
+    copyNo: body.copyNo,
+    rentalRate: body.rentalRate
+  });
+  if (error) return res.status(400).json({ error: error.details[0].message });
+  try {
+    const book = await bookModel.getBookByIsbn(value.isbn);
+    if (book === null) return res.status(404).json({ error: 'Not found' });
+    const existing = await bookCopyModel.getCopy(value.isbn, value.copyNo);
+    if (existing !== null) return res.status(409).json({ error: 'Copy already exists' });
+    const copy = await bookCopyModel.addCopy(value.isbn, value.copyNo, value.rentalRate);
+    res.status(201).json(copy);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Database error' });
+  }
+}
+
 module.exports = {
   getCopy,
   updateRate,
   deleteCopy,
   rentCopy,
-  returnCopy
+  returnCopy,
+  createCopy
 };
